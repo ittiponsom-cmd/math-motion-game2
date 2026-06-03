@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ขยับกาย ทายเลข (Math Motion)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #f0f9ff;
+            touch-action: none; /* Prevent zooming on touch */
+        }
+        
+        .game-btn {
+            width: 140px;
+            height: 140px;
+            border-radius: 30px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 5rem;
+            font-weight: 800;
+            color: white;
+            transition: transform 0.1s, filter 0.2s;
+            border: 6px solid rgba(255,255,255,0.4);
+        }
+
+        .game-btn.active {
+            transform: scale(1.15);
+            filter: brightness(1.2);
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(10px);
+            border-radius: 24px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+
+        /* Active option styles */
+        .setting-btn-active {
+            background-color: #3b82f6 !important;
+            color: white !important;
+            border-color: #2563eb !important;
+            transform: scale(1.03);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+        }
+
+        /* Animations */
+        @keyframes pop {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop { animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-10px); }
+            75% { transform: translateX(10px); }
+        }
+        .animate-shake { animation: shake 0.4s; }
+        
+        @keyframes success {
+            0% { transform: scale(1); background-color: white; }
+            50% { transform: scale(1.1); background-color: #a7f3d0; }
+            100% { transform: scale(1); background-color: white; }
+        }
+        .animate-success { animation: success 0.6s ease; }
+    </style>
+</head>
+<body>
+
+    <!-- Container หลักของเกม -->
+    <div id="game-container" class="relative w-screen h-screen">
+
+        <!-- Video สำหรับรับภาพจากกล้อง (ซ่อนไว้) -->
+        <video id="input_video" class="hidden" autoplay playsinline></video>
+        
+        <!-- Canvas สำหรับวาดพื้นหลังกล้อง -->
+        <canvas id="bg_canvas" class="absolute inset-0 w-full h-full object-cover opacity-40 z-0" style="transform: scaleX(-1);"></canvas>
+
+        <!-- UI ของเกม (กล่องข้อความ, ปุ่ม) -->
+        <div id="ui-layer" class="absolute inset-0 z-10 flex flex-col justify-between p-6 pointer-events-none hidden">
+            
+            <!-- แถบด้านบน: คะแนน และ เวลา -->
+            <div class="flex justify-between items-center w-full max-w-5xl mx-auto mt-4">
+                <div class="glass-panel px-8 py-3 text-3xl font-bold text-blue-700 border-4 border-blue-200">
+                    🏆 คะแนน: <span id="score-display">0</span>
+                </div>
+                <div class="text-xl md:text-2xl font-bold text-slate-700 bg-white/80 backdrop-blur-md px-6 py-2 rounded-full shadow-sm">
+                     <span id="range-info">ไม่เกิน 10,000</span>
+                </div>
+                <div class="glass-panel px-8 py-3 text-3xl font-bold text-rose-600 border-4 border-rose-200 flex items-center gap-2">
+                    ⏱️ <span id="time-display">60</span> วิ
+                </div>
+            </div>
+
+            <!-- พื้นที่แสดงโจทย์ตัวเลข -->
+            <div class="flex justify-center items-center gap-8 md:gap-16 mt-4 w-full max-w-5xl mx-auto">
+                <div id="num-left" class="glass-panel text-5xl md:text-7xl lg:text-8xl font-extrabold text-indigo-900 px-6 py-10 md:py-14 w-5/12 text-center border-b-8 border-indigo-400">
+                    --
+                </div>
+                <div class="text-3xl md:text-5xl font-bold text-gray-500 bg-white rounded-full w-20 h-20 flex items-center justify-center shadow-lg shrink-0">VS</div>
+                <div id="num-right" class="glass-panel text-5xl md:text-7xl lg:text-8xl font-extrabold text-pink-900 px-6 py-10 md:py-14 w-5/12 text-center border-b-8 border-pink-400">
+                    --
+                </div>
+            </div>
+
+            <!-- ข้อความแสดงผลลัพธ์ ถูก/ผิด -->
+            <div id="feedback-msg" class="text-center text-5xl font-bold h-16 transition-opacity opacity-0 mt-4 drop-shadow-lg">
+                ถูกต้อง! เก่งมาก 🌟
+            </div>
+
+            <!-- พื้นที่ปุ่มเครื่องหมาย -->
+            <div class="flex justify-center items-center gap-10 md:gap-20 mb-8 w-full max-w-4xl mx-auto">
+                <div id="btn-lt" class="game-btn bg-rose-500 shadow-[0_12px_0_rgb(225,29,72)]" data-val="<">
+                    &lt;
+                </div>
+                <div id="btn-eq" class="game-btn bg-amber-400 shadow-[0_12px_0_rgb(217,119,6)]" data-val="=">
+                    =
+                </div>
+                <div id="btn-gt" class="game-btn bg-emerald-500 shadow-[0_12px_0_rgb(5,150,105)]" data-val=">">
+                    &gt;
+                </div>
+            </div>
+        </div>
+
+        <!-- Canvas สำหรับวาดจุดปลายนิ้วและวงแหวนโหลด (ซ้อนทับบนสุด) -->
+        <canvas id="cursor_canvas" class="absolute inset-0 w-full h-full z-20 pointer-events-none"></canvas>
+
+        <!-- ================= MODALS ================= -->
+        
+        <!-- หน้าจอเริ่มเกม / เมนูตั้งค่า -->
+        <div id="start-modal" class="absolute inset-0 z-50 flex items-center justify-center bg-blue-900/85 backdrop-blur-sm p-4 overflow-y-auto">
+            <div class="bg-white rounded-3xl p-6 md:p-10 w-full max-w-2xl text-center shadow-2xl animate-pop border-8 border-blue-400 my-auto">
+                <h1 class="text-4xl md:text-5xl font-extrabold text-blue-800 mb-4">🖐️ ขยับกาย ทายเลข</h1>
+                
+                <!-- สถานะโหลด AI -->
+                <div id="loading-status" class="text-xl text-amber-600 font-bold mb-6 flex flex-col items-center">
+                    <svg class="animate-spin h-10 w-10 text-amber-600 mb-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    กำลังเปิดกล้องและโหลดระบบ AI จับมือ...
+                </div>
+
+                <!-- เมนูเลือกโหมดและตั้งค่า (จะแสดงขึ้นมาเมื่อ AI โหลดเสร็จ) -->
+                <div id="menu-content" class="hidden text-left mb-8 space-y-6">
+                    <p class="text-lg text-gray-600 text-center mb-6">
+                        กางมือและยกปลายนิ้วชี้เพื่อบังคับวงกลมเป้าหมายแทนเมาส์ เอามือไปวางค้างที่ปุ่มคำตอบเพื่อเลือกข้อที่ถูกต้อง!
+                    </p>
+
+                    <!-- 1. ตั้งค่าหัวข้อเนื้อหา -->
+                    <div>
+                        <label class="block text-xl font-bold text-gray-700 mb-3">📍 เลือกเนื้อหา/ช่วงจำนวน:</label>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <button id="range-10k" onclick="setRange(10000)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all setting-btn-active">
+                                ไม่เกิน 10,000 (ป.3)
+                            </button>
+                            <button id="range-100k" onclick="setRange(100000)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all">
+                                ไม่เกิน 100,000
+                            </button>
+                            <button id="range-more" onclick="setRange(1000000)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all">
+                                มากกว่า 100,000
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 2. ตั้งค่าเวลา -->
+                    <div>
+                        <label class="block text-xl font-bold text-gray-700 mb-3">⏱️ ตั้งค่าเวลา:</label>
+                        <div class="grid grid-cols-3 gap-3">
+                            <button id="time-30" onclick="setTimeLimit(30)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all">
+                                30 วินาที
+                            </button>
+                            <button id="time-60" onclick="setTimeLimit(60)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all setting-btn-active">
+                                60 วินาที
+                            </button>
+                            <button id="time-120" onclick="setTimeLimit(120)" class="w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all">
+                                120 วินาที
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <button id="btn-start" class="hidden w-full bg-emerald-500 hover:bg-emerald-600 text-white text-3xl font-bold py-4 px-8 rounded-2xl shadow-[0_8px_0_rgb(5,150,105)] transition-transform hover:translate-y-1 hover:shadow-[0_4px_0_rgb(5,150,105)]">
+                    เริ่มเกมเลย! 🎮
+                </button>
+            </div>
+        </div>
+
+        <!-- หน้าจอจบเกม -->
+        <div id="end-modal" class="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm hidden">
+            <div class="bg-white rounded-3xl p-10 max-w-lg text-center shadow-2xl border-8 border-amber-400">
+                <h1 class="text-5xl font-extrabold text-amber-500 mb-4">หมดเวลา! ⏰</h1>
+                <p class="text-2xl text-gray-600 mb-4">หนูทำคะแนนได้</p>
+                <div class="text-8xl font-black text-blue-700 mb-8 drop-shadow-md">
+                    <span id="final-score">0</span>
+                </div>
+                <button onclick="showMainMenu()" class="w-full bg-emerald-500 hover:bg-emerald-600 text-white text-3xl font-bold py-4 px-8 rounded-2xl shadow-[0_8px_0_rgb(4,120,87)] transition-transform hover:translate-y-1 hover:shadow-[0_4px_0_rgb(4,120,87)]">
+                    กลับหน้าหลัก / เมนู 🔄
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // DOM Elements
+        const videoElement = document.getElementById('input_video');
+        const bgCanvas = document.getElementById('bg_canvas');
+        const bgCtx = bgCanvas.getContext('2d');
+        const cursorCanvas = document.getElementById('cursor_canvas');
+        const cursorCtx = cursorCanvas.getContext('2d');
+        
+        const uiLayer = document.getElementById('ui-layer');
+        const startModal = document.getElementById('start-modal');
+        const endModal = document.getElementById('end-modal');
+        const loadingStatus = document.getElementById('loading-status');
+        const menuContent = document.getElementById('menu-content');
+        const btnStart = document.getElementById('btn-start');
+        
+        const numLeftEl = document.getElementById('num-left');
+        const numRightEl = document.getElementById('num-right');
+        const scoreDisplay = document.getElementById('score-display');
+        const timeDisplay = document.getElementById('time-display');
+        const rangeInfo = document.getElementById('range-info');
+        const feedbackMsg = document.getElementById('feedback-msg');
+        
+        const buttons = [
+            document.getElementById('btn-lt'),
+            document.getElementById('btn-eq'),
+            document.getElementById('btn-gt')
+        ];
+
+        // Game Options & Configurations
+        let maxNumberRange = 10000; // ค่าเริ่มต้นเป็น 10,000
+        let gameDuration = 60;      // ค่าเริ่มต้นเป็น 60 วินาที
+
+        // Game State Variables
+        let isGameRunning = false;
+        let score = 0;
+        let timeLeft = 60;
+        let timerInterval = null;
+        let currentAnswer = '';
+        let numLeft = 0;
+        let numRight = 0;
+        
+        // Hand Tracking State
+        let handX = -1;
+        let handY = -1;
+        let hoveredButton = null;
+        let hoverProgress = 0;
+        const HOVER_THRESHOLD = 40; // ความเร็วในการเลือก (ค่าน้อยยิ่งเร็วขึ้น)
+        let isProcessingAnswer = false;
+
+        // ระบบสังเคราะห์เสียงดนตรี (Web Audio API Retro Synthesizer)
+        let audioCtx;
+        let bgmInterval = null;
+        let bgmStep = 0;
+
+        // โน้ตดนตรีประกอบ (Retro BGM Melody Loop)
+        const bgmMelody = [
+            261.63, 329.63, 392.00, 329.63, // C4, E4, G4, E4
+            293.66, 349.23, 440.00, 349.23, // D4, F4, A4, F4
+            329.63, 392.00, 493.88, 392.00, // E4, G4, B4, G4
+            349.23, 440.00, 523.25, 440.00  // F4, A4, C5, A4
+        ];
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        // เล่นเพลงประกอบแบบวนซ้ำ (Synthesized BGM)
+        function startBgm() {
+            if (bgmInterval) clearInterval(bgmInterval);
+            bgmStep = 0;
+            
+            // เล่นโน้ตดนตรีทีละตัวทุกๆ 250 มิลลิวินาที (จังหวะสนุกสนานสไตล์ 8-bit)
+            bgmInterval = setInterval(() => {
+                if (!isGameRunning || !audioCtx) return;
+                
+                const osc = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                
+                osc.type = 'triangle'; // เสียงสไตล์ retro นุ่มนวล ไม่แสบหู
+                osc.frequency.setValueAtTime(bgmMelody[bgmStep % bgmMelody.length], audioCtx.currentTime);
+                
+                // ค่อยๆ ลดความดังของแต่ละโน้ต
+                gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+                gainNode.gain.linearRampToValueAtTime(0.08, audioCtx.currentTime + 0.05); // เสียงเบาเปิดเป็นแบคกราวนด์
+                gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.22);
+                
+                osc.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.25);
+                
+                bgmStep++;
+            }, 250);
+        }
+
+        function stopBgm() {
+            if (bgmInterval) {
+                clearInterval(bgmInterval);
+                bgmInterval = null;
+            }
+        }
+
+        // เสียงตอบถูก (ติ๊งต่อง! คอร์ดคู่เสียงประสานใสๆ)
+        function playCorrectSound() {
+            if (!audioCtx) return;
+            
+            const osc1 = audioCtx.createOscillator();
+            const gain1 = audioCtx.createGain();
+            osc1.type = 'sine';
+            osc1.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+            osc1.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.08); // E5
+            osc1.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.16); // G5
+            
+            gain1.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain1.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.05);
+            gain1.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.35);
+            
+            osc1.connect(gain1);
+            gain1.connect(audioCtx.destination);
+            osc1.start();
+            osc1.stop(audioCtx.currentTime + 0.35);
+        }
+
+        // เสียงตอบผิด (แป่ววว เสียงคีย์เพี้ยนตกลงล่าง)
+        function playWrongSound() {
+            if (!audioCtx) return;
+            
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            
+            osc.frequency.setValueAtTime(220.00, audioCtx.currentTime); // A3
+            osc.frequency.linearRampToValueAtTime(110.00, audioCtx.currentTime + 0.4); // A2
+            
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.2, audioCtx.currentTime + 0.05);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.45);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.45);
+        }
+
+        // Click Sound ฟีดแบคตอนเลือกในเมนู
+        function playClickSound() {
+            initAudio();
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(440.00, audioCtx.currentTime);
+            osc.frequency.setValueAtTime(880.00, audioCtx.currentTime + 0.05);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.1);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        // Resize Canvas function
+        function resizeCanvas() {
+            bgCanvas.width = window.innerWidth;
+            bgCanvas.height = window.innerHeight;
+            cursorCanvas.width = window.innerWidth;
+            cursorCanvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // ---------------------------------------------------------
+        // 1. GAME SETTINGS & MENU LOGIC
+        // ---------------------------------------------------------
+        
+        function setRange(range) {
+            maxNumberRange = range;
+            playClickSound();
+
+            // จัดการ Active State ของปุ่มเลือกเนื้อหา
+            document.getElementById('range-10k').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+            document.getElementById('range-100k').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+            document.getElementById('range-more').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+
+            if (range === 10000) {
+                document.getElementById('range-10k').classList.add('setting-btn-active');
+                rangeInfo.textContent = "ไม่เกิน 10,000";
+            } else if (range === 100000) {
+                document.getElementById('range-100k').classList.add('setting-btn-active');
+                rangeInfo.textContent = "ไม่เกิน 100,000";
+            } else {
+                document.getElementById('range-more').classList.add('setting-btn-active');
+                rangeInfo.textContent = "มากกว่า 100,000";
+            }
+        }
+
+        function setTimeLimit(seconds) {
+            gameDuration = seconds;
+            playClickSound();
+
+            // จัดการ Active State ของปุ่มเลือกเวลา
+            document.getElementById('time-30').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+            document.getElementById('time-60').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+            document.getElementById('time-120').className = "w-full bg-slate-100 text-slate-800 hover:bg-slate-200 border-2 border-slate-300 font-bold py-3 px-4 rounded-xl text-lg transition-all";
+
+            document.getElementById(`time-${seconds}`).classList.add('setting-btn-active');
+        }
+
+        function showMainMenu() {
+            endModal.classList.add('hidden');
+            uiLayer.classList.add('hidden');
+            startModal.classList.remove('hidden');
+            stopBgm();
+        }
+
+        // ---------------------------------------------------------
+        // 2. GAME PLAY LOGIC
+        // ---------------------------------------------------------
+        
+        function formatNumber(num) {
+            return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+        }
+
+        // สุ่มโจทย์ใหม่โดยอิงตามช่วงจำนวนที่ผู้ใช้เลือกไว้
+        function generateQuestion() {
+            const isEq = Math.random() < 0.15; // 15% มีโอกาสเป็นเลขเท่ากัน
+            
+            if (maxNumberRange === 10000) {
+                // โหมด ป.3: ไม่เกิน 10,000
+                if (isEq) {
+                    numLeft = Math.floor(Math.random() * 9000) + 1000;
+                    numRight = numLeft;
+                    currentAnswer = '=';
+                } else {
+                    numLeft = Math.floor(Math.random() * 10000);
+                    numRight = Math.floor(Math.random() * 10000);
+                    if (numLeft === numRight) numRight += 1;
+                    currentAnswer = numLeft > numRight ? '>' : '<';
+                }
+            } else if (maxNumberRange === 100000) {
+                // โหมด: ไม่เกิน 100,000
+                if (isEq) {
+                    numLeft = Math.floor(Math.random() * 90000) + 10000;
+                    numRight = numLeft;
+                    currentAnswer = '=';
+                } else {
+                    numLeft = Math.floor(Math.random() * 100000);
+                    numRight = Math.floor(Math.random() * 100000);
+                    if (numLeft === numRight) numRight += 1;
+                    currentAnswer = numLeft > numRight ? '>' : '<';
+                }
+            } else {
+                // โหมด: มากกว่า 100,000 (สุ่มช่วง 100,000 ถึง 1,000,000)
+                if (isEq) {
+                    numLeft = Math.floor(Math.random() * 900000) + 100000;
+                    numRight = numLeft;
+                    currentAnswer = '=';
+                } else {
+                    numLeft = Math.floor(Math.random() * 900000) + 100000;
+                    numRight = Math.floor(Math.random() * 900000) + 100000;
+                    if (numLeft === numRight) numRight += 1;
+                    currentAnswer = numLeft > numRight ? '>' : '<';
+                }
+            }
+
+            // แสดงตัวเลขขึ้นบนจอ
+            numLeftEl.textContent = formatNumber(numLeft);
+            numRightEl.textContent = formatNumber(numRight);
+            
+            numLeftEl.parentElement.classList.remove('animate-success', 'animate-shake');
+            isProcessingAnswer = false;
+        }
+
+        function showFeedback(isCorrect) {
+            feedbackMsg.style.opacity = '1';
+            
+            if (isCorrect) {
+                playCorrectSound();
+                feedbackMsg.textContent = "ถูกต้อง! เยี่ยมมาก 🌟";
+                feedbackMsg.className = "text-center text-5xl font-bold h-16 transition-opacity opacity-100 mt-4 drop-shadow-lg text-emerald-500";
+                numLeftEl.parentElement.classList.add('animate-success');
+                score += 10;
+                scoreDisplay.textContent = score;
+            } else {
+                playWrongSound();
+                feedbackMsg.textContent = "อ๊ะอ๋อ! ยังไม่ถูกนะ พยายามใหม่ 😅";
+                feedbackMsg.className = "text-center text-5xl font-bold h-16 transition-opacity opacity-100 mt-4 drop-shadow-lg text-rose-500";
+                numLeftEl.parentElement.classList.add('animate-shake');
+            }
+
+            setTimeout(() => {
+                feedbackMsg.style.opacity = '0';
+                generateQuestion();
+            }, 1500);
+        }
+
+        function triggerAnswer(selectedSign) {
+            if (isProcessingAnswer) return;
+            isProcessingAnswer = true;
+            
+            const isCorrect = selectedSign === currentAnswer;
+            showFeedback(isCorrect);
+        }
+
+        function startGame() {
+            startModal.classList.add('hidden');
+            endModal.classList.add('hidden');
+            uiLayer.classList.remove('hidden');
+            
+            // สตาร์ทเสียงเพลงประกอบ BGM จากโค้ด
+            initAudio();
+            startBgm();
+            
+            score = 0;
+            timeLeft = gameDuration;
+            scoreDisplay.textContent = score;
+            timeDisplay.textContent = timeLeft;
+            isGameRunning = true;
+            
+            generateQuestion();
+
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timeDisplay.textContent = timeLeft;
+                if (timeLeft <= 0) {
+                    endGame();
+                }
+            }, 1000);
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            clearInterval(timerInterval);
+            stopBgm();
+            uiLayer.classList.add('hidden');
+            endModal.classList.remove('hidden');
+            document.getElementById('final-score').textContent = score;
+        }
+
+        btnStart.addEventListener('click', startGame);
+
+        // ---------------------------------------------------------
+        // 3. MEDIAPIPE HAND TRACKING & RENDER LOOP
+        // ---------------------------------------------------------
+        
+        function onResults(results) {
+            // วาดภาพวิดีโอสะท้อนกลับกล้องหลังฉากหลัง
+            bgCtx.save();
+            bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+            if (results.image) {
+                bgCtx.drawImage(results.image, 0, 0, bgCanvas.width, bgCanvas.height);
+            }
+            bgCtx.restore();
+
+            // เคลียร์ Canvas พอยน์เตอร์และเอฟเฟกต์มือ
+            cursorCtx.clearRect(0, 0, cursorCanvas.width, cursorCanvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                // จับตำแหน่งปลายนิ้วชี้ (Landmark 8) มือแรกที่พบบนกล้อง
+                const indexFinger = results.multiHandLandmarks[0][8];
+                
+                // คำนวณแกน x, y ในขนาดหน้าจอผู้ใช้
+                handX = (1 - indexFinger.x) * window.innerWidth;
+                handY = indexFinger.y * window.innerHeight;
+
+                // วาดเคอร์เซอร์และเป้าเล็งวงกลม
+                drawCursor(handX, handY);
+
+                if (isGameRunning && !isProcessingAnswer) {
+                    checkCollisions(handX, handY);
+                }
+            } else {
+                handX = -1;
+                handY = -1;
+                resetHover();
+            }
+        }
+
+        function drawCursor(x, y) {
+            // เงาของนิ้วชี้
+            cursorCtx.beginPath();
+            cursorCtx.arc(x, y + 10, 20, 0, 2 * Math.PI);
+            cursorCtx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+            cursorCtx.fill();
+
+            // วงกลมหลัก
+            cursorCtx.beginPath();
+            cursorCtx.arc(x, y, 18, 0, 2 * Math.PI);
+            cursorCtx.fillStyle = '#fde047'; // Yellow-400
+            cursorCtx.fill();
+            cursorCtx.lineWidth = 4;
+            cursorCtx.strokeStyle = '#eab308'; // Yellow-500
+            cursorCtx.stroke();
+
+            // จุดเล็งตรงกลาง
+            cursorCtx.beginPath();
+            cursorCtx.arc(x, y, 6, 0, 2 * Math.PI);
+            cursorCtx.fillStyle = '#ca8a04';
+            cursorCtx.fill();
+
+            // เมื่อค้างที่ปุ่ม จะสร้างเส้นวงแหวนคูลดาวน์เวลา (Hover Progress Circle)
+            if (hoverProgress > 0 && hoveredButton) {
+                const percentage = hoverProgress / HOVER_THRESHOLD;
+                cursorCtx.beginPath();
+                cursorCtx.arc(x, y, 35, -Math.PI / 2, (-Math.PI / 2) + (2 * Math.PI * percentage));
+                cursorCtx.lineWidth = 8;
+                cursorCtx.strokeStyle = '#3b82f6'; // Blue-500
+                cursorCtx.lineCap = 'round';
+                cursorCtx.stroke();
+            }
+        }
+
+        function checkCollisions(x, y) {
+            let currentlyHovering = null;
+
+            // ตรวจหาจุดพิกัดมือชนปุ่มไหนในแถบคำตอบ
+            buttons.forEach(btn => {
+                const rect = btn.getBoundingClientRect();
+                const padding = 20; // เพิ่มความกว้างให้เลือกง่าย
+                if (x >= rect.left - padding && x <= rect.right + padding && 
+                    y >= rect.top - padding && y <= rect.bottom + padding) {
+                    currentlyHovering = btn;
+                }
+            });
+
+            if (currentlyHovering) {
+                if (hoveredButton !== currentlyHovering) {
+                    resetHover();
+                    hoveredButton = currentlyHovering;
+                    hoveredButton.classList.add('active');
+                } else {
+                    // ทำการชาร์จเกจตอบเมื่อชี้ค้างไว้
+                    hoverProgress += 2;
+                    if (hoverProgress >= HOVER_THRESHOLD) {
+                        triggerAnswer(hoveredButton.getAttribute('data-val'));
+                        resetHover();
+                    }
+                }
+            } else {
+                resetHover();
+            }
+        }
+
+        function resetHover() {
+            if (hoveredButton) {
+                hoveredButton.classList.remove('active');
+            }
+            hoveredButton = null;
+            hoverProgress = 0;
+        }
+
+        // ---------------------------------------------------------
+        // 4. INITIALIZATION
+        // ---------------------------------------------------------
+        
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 1280,
+            height: 720
+        });
+
+        // เปิดกล้องและเตรียมโชว์เมนู
+        camera.start()
+            .then(() => {
+                loadingStatus.classList.add('hidden');
+                menuContent.classList.remove('hidden');
+                btnStart.classList.remove('hidden');
+            })
+            .catch(error => {
+                loadingStatus.innerHTML = `<span class="text-rose-600">เกิดข้อผิดพลาดในการเปิดกล้อง โปรดอนุญาตการเข้าถึงกล้องบนเบราว์เซอร์ของคุณเพื่อเล่นเกมนี้</span>`;
+                console.error("Camera Error:", error);
+            });
+
+    </script>
+</body>
+</html>
